@@ -42,12 +42,13 @@ CHROME_PROFILE_DIR.mkdir(exist_ok=True)
 
 # Format times for input
 def format_time_for_input(time_str: str) -> str:
-    # Convert '9:00 AM' -> '09:00 AM'
+    # Camu's react-datetime component uses strict parsing with 'hh mm A' (space instead of colon)
     try:
-        t = datetime.strptime(time_str.strip(), "%I:%M %p")
-        return t.strftime("%I:%M %p")
+        cleaned = time_str.strip().replace(":", " ")
+        t = datetime.strptime(cleaned, "%I %M %p")
+        return t.strftime("%I %M %p")
     except Exception:
-        return time_str.strip()
+        return time_str.strip().replace(":", " ")
 
 # Setup logging
 def setup_logging():
@@ -325,31 +326,29 @@ async def apply_single_day_gatepass(page: Page, target_date_str: str, dry_run: b
     from_time_formatted = format_time_for_input(CAMU_START_TIME)
     logger.info(f"Setting From Date: {target_date_str}, Time: {from_time_formatted}...")
     frdt = page.locator('input[name="frdt"]')
+    await frdt.click()
     await frdt.fill(target_date_str)
-    await frdt.press("Enter")
-    await frdt.press("Escape")
 
     frtm = page.locator('input[name="Frtm"]')
+    await frtm.click()
     await frtm.fill(from_time_formatted)
-    await frtm.press("Enter")
-    await frtm.press("Escape")
 
     # 5. Set "To Date & Time"
     to_time_formatted = format_time_for_input(CAMU_END_TIME)
     logger.info(f"Setting To Date: {target_date_str}, Time: {to_time_formatted}...")
     todt = page.locator('input[name="todt"]')
+    await todt.click()
     await todt.fill(target_date_str)
-    await todt.press("Enter")
-    await todt.press("Escape")
 
     totm = page.locator('input[name="ToTm"]')
+    await totm.click()
     await totm.fill(to_time_formatted)
-    await totm.press("Enter")
-    await totm.press("Escape")
 
     # 6. Set "Reason for Gate Pass *"
+    # Clicking the Reason textarea blurs the pickers and commits the formatted values cleanly into React state
     logger.info(f"Entering Reason: '{CAMU_REASON}'...")
     rson = page.locator('textarea[name="rson"]')
+    await rson.click()
     await rson.fill(CAMU_REASON)
     await asyncio.sleep(1)
 
