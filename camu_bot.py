@@ -10,6 +10,8 @@ import argparse
 import asyncio
 import logging
 import fcntl
+import subprocess
+import platform
 from datetime import datetime, timedelta
 import zoneinfo
 from pathlib import Path
@@ -517,6 +519,14 @@ async def run_automation(headed: bool = False, dry_run: bool = False):
 
         await setup_route_interceptions(context)
         page = context.pages[0] if context.pages else await context.new_page()
+
+        if headed:
+            try:
+                await page.bring_to_front()
+                if platform.system() == "Darwin":
+                    subprocess.run(["osascript", "-e", 'tell application "Chromium" to activate'], capture_output=True)
+            except Exception:
+                pass
 
         try:
             # 2. Authentication
