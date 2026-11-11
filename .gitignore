@@ -1,0 +1,6 @@
+.env
+venv/
+chrome_profile/
+logs/
+*.lock
+
