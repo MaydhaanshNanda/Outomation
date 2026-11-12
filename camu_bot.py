@@ -277,15 +277,29 @@ async def parse_existing_table_rows(page: Page):
 
 def check_date_status_in_table(rows: list, target_date_str: str):
     """
-    Checks if a target date has an active entry in the table.
-    Target format in table: 'Week End Gate Pass\n\n<target_date_str> to <target_date_str>'
-    Returns status ('Approved', 'Submitted', 'Expired', etc.) or None if not found.
+    Checks if a target date has an entry in the table, prioritizing active statuses
+    (Approved > Submitted > other) over historical/cancelled/expired statuses.
     """
     expected_range = f"{target_date_str} to {target_date_str}"
-    for r in rows:
-        if expected_range in r["date_text"] and "Week End Gate Pass" in r["date_text"]:
+    matches = [
+        r for r in rows
+        if expected_range in r["date_text"] and "Week End Gate Pass" in r["date_text"]
+    ]
+    if not matches:
+        return None, -1
+
+    # Priority 1: Approved
+    for r in matches:
+        if r["status"] == "Approved":
             return r["status"], r["index"]
-    return None, -1
+
+    # Priority 2: Submitted / In Progress
+    for r in matches:
+        if r["status"] in ("Submitted", "In Progress", "Pending"):
+            return r["status"], r["index"]
+
+    # Priority 3: First match (e.g. Cancelled / Expired)
+    return matches[0]["status"], matches[0]["index"]
 
 
 async def apply_single_day_gatepass(page: Page, target_date_str: str, dry_run: bool = False) -> bool:
@@ -311,15 +325,22 @@ async def apply_single_day_gatepass(page: Page, target_date_str: str, dry_run: b
     logger.info(f"Selecting Gate Pass Type: '{CAMU_GATEPASS_TYPE}'...")
     gatepass_group = page.locator('div:has(> label:has-text("Gate pass type"))')
     select_ctrl = gatepass_group.locator('.rs-option__control').first
+    await select_ctrl.scroll_into_view_if_needed()
     await select_ctrl.click()
     await asyncio.sleep(1)
 
     option = page.locator('.rs-option__option').filter(has_text=CAMU_GATEPASS_TYPE).first
-    if await option.is_visible():
-        await option.click()
-    else:
-        # Fallback by id or text
-        await page.locator(f'[role="option"]:has-text("{CAMU_GATEPASS_TYPE}")').first.click()
+    try:
+        if await option.is_visible():
+            await option.click(timeout=10000)
+        else:
+            await page.locator(f'[role="option"]:has-text("{CAMU_GATEPASS_TYPE}")').first.click(timeout=10000)
+    except Exception:
+        logger.warning("Standard option click timed out; retrying with force click / Enter...")
+        try:
+            await option.click(force=True, timeout=5000)
+        except Exception:
+            await page.keyboard.press("Enter")
     await asyncio.sleep(1)
 
     # 4. Set "From Date & Time *"
@@ -394,15 +415,26 @@ async def approve_single_day_gatepass(page: Page, target_date_str: str, dry_run:
     """
     logger.info(f"Initiating Parent Approval for {target_date_str}...")
 
-    # Find the row in table matching the target date
+    # Find the row in table matching the target date (prioritize active/Submitted rows)
     expected_range = f"{target_date_str} to {target_date_str}"
     matching_row = None
     all_rows = await page.locator("table tbody tr").all()
     for row in all_rows:
         text = await row.inner_text()
         if expected_range in text and "Week End Gate Pass" in text:
-            matching_row = row
-            break
+            if "Submitted" in text:
+                matching_row = row
+                break
+            elif not matching_row and "Cancelled" not in text and "Expired" not in text:
+                matching_row = row
+
+    if not matching_row:
+        # Fallback to any matching row
+        for row in all_rows:
+            text = await row.inner_text()
+            if expected_range in text and "Week End Gate Pass" in text:
+                matching_row = row
+                break
 
     if not matching_row:
         raise RuntimeError(f"Could not find table row matching '{expected_range}' to approve.")
