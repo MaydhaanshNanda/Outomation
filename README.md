@@ -1,3 +1,3 @@
 # Outomation
-<hr>
+<br>
 This project automates the manual CAMU outing applying system
