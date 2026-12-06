@@ -1,4 +1,4 @@
-# Outomation: Woxsen University MYCAMU Parent Portal Automation
+# Outomation: Woxsen University MYCAMU Outing Portal Automation
 
 Autonomous, production-ready Playwright browser automation that automatically creates and approves weekend outing gate passes for **Maydhaansh Nanda** on the [Woxsen University MYCAMU Parent Portal](https://student.camu.in/).
 
