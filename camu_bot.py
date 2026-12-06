@@ -172,6 +172,14 @@ async def ensure_logged_in(page: Page, max_retries: int = 3):
             await page.goto(CAMU_URL, wait_until="networkidle", timeout=30000)
             await asyncio.sleep(2)
 
+            # Wait briefly for one of: active dashboard, institution selector, or login form
+            try:
+                await page.locator(
+                    "text=Leave and Gate Pass, #loginFormInstSearch, input[placeholder*='institution' i], input[name='Email'], input#Email, input[type='password']"
+                ).first.wait_for(state="visible", timeout=10000)
+            except Exception:
+                pass
+
             # Check if session is already active
             leave_nav = page.locator("text=Leave and Gate Pass").first
             if await leave_nav.is_visible():
@@ -183,19 +191,34 @@ async def ensure_logged_in(page: Page, max_retries: int = 3):
                     logger.warning("Session is active but 'Parent Login' badge not found. Proceeding with caution.")
                     return True
 
-            # If institution selection is required
-            inst_input = page.locator("#loginFormInstSearch")
+            # If institution selection ("Select your institution") is required
+            inst_input = page.locator("#loginFormInstSearch, input[placeholder*='institution' i]").first
             if await inst_input.is_visible():
-                logger.info(f"Selecting institution: '{CAMU_INSTITUTION}'")
-                await inst_input.fill(CAMU_INSTITUTION)
-                await asyncio.sleep(1)
-                item = page.locator(".ui-menu-item").filter(has_text=CAMU_INSTITUTION).first
-                if await item.is_visible():
-                    await item.click()
-                    await asyncio.sleep(2)
-                else:
+                logger.info(f"Institution selection screen detected. Selecting '{CAMU_INSTITUTION}'...")
+                await inst_input.click()
+                await inst_input.fill("")
+                await inst_input.press_sequentially(CAMU_INSTITUTION, delay=40)
+
+                # Wait for autocomplete dropdown option (jQuery UI or React list)
+                inst_option = page.locator(
+                    ".ui-menu-item, [role='option'], .dropdown-item, ul li"
+                ).filter(has_text=CAMU_INSTITUTION).first
+
+                try:
+                    await inst_option.wait_for(state="visible", timeout=6000)
+                    await inst_option.click()
+                    logger.info(f"Clicked institution option '{CAMU_INSTITUTION}'.")
+                except Exception:
+                    logger.warning("Autocomplete option not found by selector; trying ArrowDown + Enter...")
+                    await inst_input.press("ArrowDown")
+                    await asyncio.sleep(0.5)
                     await inst_input.press("Enter")
-                    await asyncio.sleep(2)
+
+                # Wait for the login form to load after selecting institution
+                await page.locator(
+                    "input[name='Email'], input#Email, input[type='password']:visible"
+                ).first.wait_for(state="visible", timeout=10000)
+                await asyncio.sleep(0.5)
 
             # Fill credentials on login form
             email_input = page.locator("input[name='Email'], input#Email, input[type='text']:visible").first

@@ -4,3 +4,6 @@ chrome_profile/
 logs/
 *.lock
 
+__pycache__/
+*.pyc
+.DS_Store
