@@ -37,23 +37,6 @@ Outomation/
 
 ---
 
-## Configuration (`.env`)
-```ini
-CAMU_URL=https://student.camu.in/
-CAMU_INSTITUTION=Woxsen University
-CAMU_USERNAME=eagles07_navy@yahoo.co.in
-CAMU_PASSWORD=bmzbn8vR
-CAMU_STUDENT_NAME=Maydhaansh Nanda
-CAMU_ROLL_NO=25WU0102155
-CAMU_GATEPASS_TYPE=Week End Gate Pass
-CAMU_START_TIME=9:00 AM
-CAMU_END_TIME=9:00 PM
-CAMU_REASON=Outing
-TIMEZONE=Asia/Kolkata
-```
-
----
-
 ## CLI Usage
 
 ### 1. Test Run (Dry-Run + Visible Window)
