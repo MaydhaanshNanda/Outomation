@@ -29,7 +29,7 @@ Outomation/
 ├── com.woxsen.mycamu.gatepass.plist   # macOS launchd configuration
 ├── run.sh                             # Convenience wrapper script
 ├── chrome_profile/                    # Persistent browser session profile (git-ignored)
-└── logs/                              # Execution logs & error screenshots
+└── logs/                              # Execution logs & error screenshot
     ├── execution_YYYY-MM-DD.log
     ├── launchd_stdout.log
     └── launchd_stderr.log
