@@ -5,6 +5,7 @@ Author: Outomation Bot
 """
 
 import os
+import re
 import sys
 import argparse
 import asyncio
@@ -31,6 +32,8 @@ CAMU_ROLL_NO = os.getenv("CAMU_ROLL_NO", "25WU0102155")
 CAMU_GATEPASS_TYPE = os.getenv("CAMU_GATEPASS_TYPE", "Week End Gate Pass")
 CAMU_START_TIME = os.getenv("CAMU_START_TIME", "9:00 AM")
 CAMU_END_TIME = os.getenv("CAMU_END_TIME", "9:00 PM")
+CAMU_THURSDAY_START_TIME = os.getenv("CAMU_THURSDAY_START_TIME", "3:00 PM")
+CAMU_THURSDAY_END_TIME = os.getenv("CAMU_THURSDAY_END_TIME", "9:00 PM")
 CAMU_REASON = os.getenv("CAMU_REASON", "Outing")
 TIMEZONE_STR = os.getenv("TIMEZONE", "Asia/Kolkata")
 
@@ -104,14 +107,13 @@ class FileLock:
 
 def get_target_weekend_dates(tz_name: str = TIMEZONE_STR):
     """
-    Dynamically calculate the upcoming Friday, Saturday, and Sunday in Asia/Kolkata timezone.
-    Returns list of dicts: [{'day': 'Friday', 'date': 'DD-MMM-YYYY', 'date_obj': date}, ...]
+    Dynamically calculate the upcoming Thursday (3:00 PM - 9:00 PM) and Friday/Saturday/Sunday
+    (9:00 AM - 9:00 PM) in Asia/Kolkata timezone. Skips Thursday if already in the past.
     """
     tz = zoneinfo.ZoneInfo(tz_name)
     now = datetime.now(tz)
     today = now.date()
-    
-    # Calculate days to upcoming Friday
+
     # weekday(): Monday=0, Tuesday=1, Wednesday=2, Thursday=3, Friday=4, Saturday=5, Sunday=6
     weekday = today.weekday()
     days_to_friday = (4 - weekday) % 7
@@ -119,32 +121,69 @@ def get_target_weekend_dates(tz_name: str = TIMEZONE_STR):
         days_to_friday = 7
 
     friday = today + timedelta(days=days_to_friday)
+    thursday = friday - timedelta(days=1)
     saturday = friday + timedelta(days=1)
     sunday = friday + timedelta(days=2)
 
-    return [
-        {"day": "Friday", "date": friday.strftime("%d-%b-%Y"), "date_obj": friday},
-        {"day": "Saturday", "date": saturday.strftime("%d-%b-%Y"), "date_obj": saturday},
-        {"day": "Sunday", "date": sunday.strftime("%d-%b-%Y"), "date_obj": sunday},
-    ]
+    targets = []
+    if thursday >= today:
+        targets.append({
+            "day": "Thursday",
+            "date": thursday.strftime("%d-%b-%Y"),
+            "date_obj": thursday,
+            "start_time": CAMU_THURSDAY_START_TIME,
+            "end_time": CAMU_THURSDAY_END_TIME,
+        })
+
+    for day_name, date_obj in [("Friday", friday), ("Saturday", saturday), ("Sunday", sunday)]:
+        targets.append({
+            "day": day_name,
+            "date": date_obj.strftime("%d-%b-%Y"),
+            "date_obj": date_obj,
+            "start_time": CAMU_START_TIME,
+            "end_time": CAMU_END_TIME,
+        })
+
+    return targets
 
 
 async def setup_route_interceptions(context: BrowserContext):
     """
-    Aborts disable-devtool on v1 and neutralizes module 90616 in v2 main.js
+    Aborts disable-devtool on v1 and neutralizes the disable-devtool shared module in v2 main.*.js
+    regardless of Webpack's minified chunk-loader name or module ID.
     """
     await context.route("**/disable-devtool*.js", lambda r: r.abort())
+
+    dummy_devtool_factory = (
+        "(function(){"
+        "var fn=function(){return {isRunning:false,isSuspend:true,isDevToolOpened:function(){return false;}};};"
+        "fn.isRunning=false;fn.isSuspend=true;fn.isDevToolOpened=function(){return false;};"
+        "return fn;"
+        "})"
+    )
+    pattern = re.compile(
+        r'("disable-devtool"\s*,\s*(?:"[^"]*"|\[[^\]]*\])\s*,\s*\(\s*\)\s*=>\s*[^;{}]{1,80}?\(\s*\)\s*=>\s*\(\s*\)\s*=>\s*)[a-zA-Z_$][\w$]*\(\d+\)'
+    )
 
     async def handle_main_js(route):
         try:
             response = await route.fetch()
             text = await response.text()
-            # Replace disable-devtool module initialization with safe dummy
-            patched = text.replace(
-                "()=>()=>f(90616)",
-                "()=>()=>(function(){return {isRunning:false,isDevToolOpened:()=>false};})"
-            )
-            await route.fulfill(response=response, body=patched)
+            patched, count = pattern.subn(rf"\g<1>{dummy_devtool_factory}", text)
+            if count == 0:
+                # Fallback: match any ()=>()=><ident>(90616)
+                patched, count = re.subn(
+                    r"\(\)\s*=>\s*\(\)\s*=>\s*[a-zA-Z_$][\w$]*\(90616\)",
+                    f"()=>()=>{dummy_devtool_factory}",
+                    text,
+                )
+            if count > 0:
+                logger.info(f"Neutralized disable-devtool in {route.request.url.split('/')[-1]} ({count} match).")
+            else:
+                logger.warning(f"disable-devtool pattern did not match in {route.request.url.split('/')[-1]}.")
+            headers = {k: v for k, v in response.headers.items() if k.lower() not in ("content-length", "content-encoding")}
+            headers["cache-control"] = "no-store"
+            await route.fulfill(status=response.status, headers=headers, body=patched)
         except Exception as e:
             logger.warning(f"Failed to patch main.js: {e}")
             await route.continue_()
@@ -431,12 +470,18 @@ async def select_gatepass_type(page: Page, gatepass_type: str, dry_run: bool = F
     raise RuntimeError(msg)
 
 
-async def apply_single_day_gatepass(page: Page, target_date_str: str, dry_run: bool = False) -> bool:
+async def apply_single_day_gatepass(
+    page: Page,
+    target_date_str: str,
+    start_time: str = CAMU_START_TIME,
+    end_time: str = CAMU_END_TIME,
+    dry_run: bool = False,
+) -> bool:
     """
-    Submits a new single-day Week End Gate Pass for the specified date.
+    Submits a new single-day Week End Gate Pass for the specified date and time window.
     If dry_run is True, validates form elements and cancels without clicking Save.
     """
-    logger.info(f"Initiating gate pass application for {target_date_str}...")
+    logger.info(f"Initiating gate pass application for {target_date_str} ({start_time} – {end_time})...")
 
     # 1. Click "Apply Leave and Gate Pass" and wait for the form checkbox directly
     apply_btn = page.locator("button:has-text('Apply Leave and Gate Pass')").first
@@ -455,7 +500,7 @@ async def apply_single_day_gatepass(page: Page, target_date_str: str, dry_run: b
     await select_gatepass_type(page, CAMU_GATEPASS_TYPE, dry_run=dry_run)
 
     # 4. Set "From Date & Time *"
-    from_time_formatted = format_time_for_input(CAMU_START_TIME)
+    from_time_formatted = format_time_for_input(start_time)
     logger.info(f"Setting From Date: {target_date_str}, Time: {from_time_formatted}...")
     frdt = page.locator('input[name="frdt"]')
     await frdt.wait_for(state="visible", timeout=5000)
@@ -467,7 +512,7 @@ async def apply_single_day_gatepass(page: Page, target_date_str: str, dry_run: b
     await frtm.fill(from_time_formatted)
 
     # 5. Set "To Date & Time"
-    to_time_formatted = format_time_for_input(CAMU_END_TIME)
+    to_time_formatted = format_time_for_input(end_time)
     logger.info(f"Setting To Date: {target_date_str}, Time: {to_time_formatted}...")
     todt = page.locator('input[name="todt"]')
     await todt.click()
@@ -551,23 +596,21 @@ async def approve_single_day_gatepass(page: Page, target_date_str: str, dry_run:
     await status_item.wait_for(state="visible", timeout=5000)
     await status_item.click()
 
-    # 3. Inside status modal: wait for modal content (API data + action buttons) to finish rendering
+    # 3. Inside status modal: wait for modal content for THIS exact target_date_str to render
+    # (prevents acting on stale state from the previous day's modal)
     modal = page.locator(".modal.show, [role='dialog']").first
     await modal.wait_for(state="visible", timeout=10000)
     try:
-        content_ready = (
-            modal.locator(f"text={target_date_str}")
-            .or_(modal.locator("button:has-text('Approve')"))
-            .or_(modal.locator("text=Approved"))
-        )
-        await content_ready.first.wait_for(state="visible", timeout=8000)
+        await modal.locator(f"text={target_date_str}").first.wait_for(state="visible", timeout=8000)
     except Exception:
-        pass
+        content_ready = modal.locator("button:has-text('Approve')").or_(modal.locator("text=Approved"))
+        await content_ready.first.wait_for(state="visible", timeout=4000)
+
     modal_text = await modal.inner_text()
     logger.info(f"Status modal opened. Content preview:\n{modal_text[:300]}")
 
     if target_date_str not in modal_text:
-        logger.warning(f"Target date {target_date_str} not clearly found in modal text.")
+        raise RuntimeError(f"Status modal showed wrong/stale date instead of {target_date_str}.")
 
     if dry_run:
         logger.info(f"[DRY RUN] Status modal verified for {target_date_str}. Closing modal...")
@@ -657,15 +700,15 @@ async def run_automation(headed: bool = False, dry_run: bool = False):
 
     # 1. Dynamic date calculation
     target_dates = get_target_weekend_dates()
-    logger.info("Target upcoming weekend dates (Asia/Kolkata):")
+    logger.info("Target upcoming outing dates (Asia/Kolkata):")
     for d in target_dates:
-        logger.info(f"  - {d['day']}: {d['date']}")
+        logger.info(f"  - {d['day']}: {d['date']} ({d['start_time']} – {d['end_time']})")
 
     results = {}
     for d in target_dates:
         results[d["day"]] = {
             "date": d["date"],
-            "outing_time": f"{CAMU_START_TIME} – {CAMU_END_TIME}",
+            "outing_time": f"{d['start_time']} – {d['end_time']}",
             "application": "Pending",
             "approval": "Pending"
         }
@@ -730,14 +773,21 @@ async def run_automation(headed: bool = False, dry_run: bool = False):
 
                 logger.info(f"[{day_name} {date_str}] No active pass found (status={status}). Creating pass...")
                 try:
-                    async def _submit_step(ds=date_str, dn=day_name):
+                    async def _submit_step(
+                        ds=date_str,
+                        dn=day_name,
+                        st=d["start_time"],
+                        et=d["end_time"],
+                    ):
                         # Re-check table before retrying in case previous attempt succeeded server-side
                         rows_now = await parse_existing_table_rows(page)
                         st_now, _ = check_date_status_in_table(rows_now, ds)
                         if st_now in ("Submitted", "Approved"):
                             logger.info(f"[{dn} {ds}] Found existing '{st_now}' pass on re-check.")
                             return True
-                        return await apply_single_day_gatepass(page, ds, dry_run=dry_run)
+                        return await apply_single_day_gatepass(
+                            page, ds, start_time=st, end_time=et, dry_run=dry_run
+                        )
 
                     applied = await run_with_retry(page, f"Submission ({day_name} {date_str})", _submit_step)
                     if applied:

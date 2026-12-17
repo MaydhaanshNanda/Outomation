@@ -6,11 +6,11 @@ Autonomous, production-ready Playwright browser automation that automatically cr
 
 ## Features
 - **100% Autonomous & Headless**: Runs seamlessly in the background without user intervention.
-- **Dynamic Date Computation**: Automatically computes the upcoming Friday, Saturday, and Sunday in `Asia/Kolkata` time (e.g., `13-Nov-2026`, `14-Nov-2026`, `15-Nov-2026`).
+- **Dynamic Date Computation**: Automatically computes the upcoming Thursday, Friday, Saturday, and Sunday in `Asia/Kolkata` time (e.g., `17-Dec-2026` through `20-Dec-2026`).
 - **Idempotent Pre-Checks**:
   - If a gate pass for a day is already **Approved**, it skips it.
   - If a gate pass is **Submitted**, it proceeds directly to the **Parent Approval** step without creating a duplicate.
-  - If missing, it creates a new **Week End Gate Pass** (09:00 AM – 09:00 PM, Reason: *Outing*) and approves it.
+  - If missing, it creates a new **Week End Gate Pass** (Thursday `3:00 PM – 9:00 PM`; Friday–Sunday `9:00 AM – 9:00 PM`, Reason: *Outing*) and approves it.
 - **Anti-Bot / DevTools Bypass**: Intercepts and neutralizes client-side devtools-blocking scripts (`disable-devtool`) dynamically.
 - **Session Persistence**: Keeps browser sessions in `./chrome_profile` across runs, minimizing unnecessary logins while handling session expirations gracefully.
 - **Single-Instance Locking**: Prevents race conditions and double triggers using `/tmp/woxsen_mycamu_gatepass.lock`.
